@@ -1,0 +1,16 @@
+[package]
+name = "pumpkin-coreprotect"
+version = "0.1.0"
+edition = "2024"
+license = "Artistic-2.0"
+description = "CoreProtect's block logging and rollbacks for Pumpkin"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", rev = "38f9e0486149c8a34a728c9acf4db17f45a1ae19", package = "pumpkin-plugin-api" }
+redb = "5.0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
