@@ -3,10 +3,10 @@
 use pumpkin_plugin_api::{
     Context, Server,
     command::{
-        Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
-        StringType,
+        Arg, ArgumentType, Command, CommandContext, CommandError, CommandNode, CommandSender,
+        ConsumedArgs, StringType,
     },
-    commands::CommandHandler,
+    commands::{CommandHandler, CommandRequirement},
 };
 
 use crate::{
@@ -56,13 +56,33 @@ impl CommandHandler for Handler {
     }
 }
 
+/// Hides the parts of the command that the player may not use.
+struct Allowed(&'static str);
+
+impl CommandRequirement for Allowed {
+    async fn allows(&self, sender: CommandSender, _: Server, _: CommandContext) -> bool {
+        allowed(&User::sender(sender), self.0)
+    }
+}
+
+fn find(name: &str) -> Option<(&'static str, &'static str)> {
+    let found = COMMANDS.iter().find(|(first, others, _)| *first == name || others.contains(&name));
+    found.map(|(name, _, permission)| (*name, *permission))
+}
+
+fn allowed(user: &User, name: &str) -> bool {
+    find(name).is_some_and(|(name, permission)| {
+        user.may(permission) || name == "near" && user.may("lookup")
+    })
+}
+
 pub async fn register(context: &Context) {
     let names = ["co", "core", "coreprotect"].map(str::to_owned);
     let mut command = Command::new(&names, "CoreProtect").execute(Handler(""));
     let rest = || CommandNode::argument("arguments", &ArgumentType::String(StringType::Greedy));
     for (name, others, _) in COMMANDS {
         for name in std::iter::once(&name).chain(others) {
-            let node = CommandNode::literal(name).execute(Handler(name));
+            let node = CommandNode::literal(name).require(Allowed(name)).execute(Handler(name));
             command = command.then(node.then(rest().execute(Handler(name))));
         }
     }
@@ -78,22 +98,20 @@ async fn run(user: User, server: Server, name: &str, rest: &str) {
         let name = rest.split_whitespace().next().unwrap_or_default();
         return user.tell(&format!("Command \"{}\" not found.", clean(name)));
     }
-    let known = COMMANDS.iter().find(|(first, others, _)| *first == name || others.contains(&name));
-    let Some((name, _, permission)) = known else { return };
-    let may = user.may(permission) || *name == "near" && user.may("lookup");
-    if !may {
+    let Some((name, _)) = find(name) else { return };
+    if !allowed(&user, name) {
         return user.tell("You do not have permission to do that.");
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
-    match *name {
+    match name {
         "help" => help(&user, words.first().copied().unwrap_or_default()),
         "inspect" => inspect(&user, &words),
         "page" | "lookup" => {
             if let Some((page, rows)) = words.first().and_then(|w| params::page(w)).filter(|_| words.len() == 1) {
                 return lookup::page(&user, page, rows);
             }
-            if *name == "page" || words.is_empty() {
-                let usage = if *name == "page" { "/co page <page>" } else { "/co lookup <params>" };
+            if name == "page" || words.is_empty() {
+                let usage = if name == "page" { "/co page <page>" } else { "/co lookup <params>" };
                 return user.tell(&format!("Please use \"{usage}\"."));
             }
             if let Some(params) = read(&user, &words) {
@@ -108,7 +126,7 @@ async fn run(user: User, server: Server, name: &str, rest: &str) {
             lookup::run(user, server, Params { radius: Some(near), ..Params::default() }).await;
         }
         "rollback" | "restore" => {
-            let restore = *name == "restore";
+            let restore = name == "restore";
             if words.is_empty() {
                 return user.tell(&format!("Please use \"/co {} <params>\".", word(restore)));
             }
